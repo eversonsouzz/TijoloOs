@@ -1117,8 +1117,12 @@ PATCH_SSRM() {
 PATCH_SERVICES_ORIENTATION() {
     echo " "
 
-    if [ "$#" -ne 1 ]; then
-        echo -e "Usage: ${FUNCNAME[0]} <EXTRACTED_SERVICES_DIRECTORY>"
+    if [ "$#" -eq 1 ]; then
+        local SERVICES_DIR="$1"
+    elif [ "$#" -eq 2 ]; then
+        local SERVICES_DIR="$2"
+    else
+        echo -e "Usage: ${FUNCNAME[0]} [EXTRACTED_FIRMWARE_DIRECTORY] <EXTRACTED_SERVICES_DIRECTORY>"
         return 1
     fi
 
