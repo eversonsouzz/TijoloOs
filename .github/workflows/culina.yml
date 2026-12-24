@@ -172,6 +172,15 @@ on:
           - "False"
         default: "True"
 
+      PATCH_SERVICES_ORIENTATION:
+        description: "Changes bootanimation's default orientation to portrait, useful on tablets (True/False)"
+        required: true
+        type: choice
+        options:
+          - "True"
+          - "False"
+        default: "True"
+
       PATCH_SECURE_FOLDER:
         description: "Patch samsung secure folder (True/False)"
         required: true
@@ -231,6 +240,7 @@ jobs:
           echo "ADD_SAMSUNG_FLAGSHIP_APPS=${{ inputs.ADD_SAMSUNG_FLAGSHIP_APPS }}" | tee -a "$GITHUB_ENV"
           echo "ADD_CUSTOM_FEATURES=${{ inputs.ADD_CUSTOM_FEATURES }}" | tee -a "$GITHUB_ENV"
           echo "PATCH_FLAG_SECURE=${{ inputs.PATCH_FLAG_SECURE }}" | tee -a "$GITHUB_ENV"
+          echo "PATCH_SERVICES_ORIENTATION=${{ inputs.PATCH_SERVICES_ORIENTATION }}" | tee -a "$GITHUB_ENV"
           echo "PATCH_SECURE_FOLDER=${{ inputs.PATCH_SECURE_FOLDER }}" | tee -a "$GITHUB_ENV"
           echo "PATCH_BLUETOOTH_LIBRARY=${{ inputs.PATCH_BLUETOOTH_LIBRARY }}" | tee -a "$GITHUB_ENV"
 
@@ -398,7 +408,7 @@ jobs:
               echo "✅ services.jar moved to rom."
           fi
 
-      - name: Patch bluetooth library- ${{ inputs.PATCH_BLUETOOTH_LIBRARY }}
+      - name: Patch bluetooth library - ${{ inputs.PATCH_BLUETOOTH_LIBRARY }}
         run: |
           source "$(pwd)/scripts/QuantumRom.sh"
 
