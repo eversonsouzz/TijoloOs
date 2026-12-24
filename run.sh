@@ -63,6 +63,7 @@ DECOMPILE "$APKTOOL" "$FIRM_DIR/system/system/framework" "$FIRM_DIR/system/syste
 DECOMPILE "$APKTOOL" "$FIRM_DIR/system/system/framework" "$FIRM_DIR/system/system/framework/services.jar" "$WORK_DIR"
 
 PATCH_SSRM "$WORK_DIR/ssrm"
+PATCH_SERVICES_ORIENTATION "$WORK_DIR/services"
 PATCH_FLAG_SECURE "$FIRM_DIR" "$WORK_DIR/services"
 PATCH_SECURE_FOLDER "$FIRM_DIR" "$WORK_DIR/services"
 PATCH_APK_SHARED_USER_ID_VERIFICATION "$FIRM_DIR" "$WORK_DIR/services"

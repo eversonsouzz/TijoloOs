@@ -1115,81 +1115,61 @@ PATCH_SSRM() {
 
 
 PATCH_SERVICES_ORIENTATION() {
-    if [ "$#" -ne 2 ]; then
-        echo "Usage: ${FUNCNAME[0]} <EXTRACTED_FIRM_DIR> <WORK_DIR>"
+    echo " "
+
+    if [ "$#" -ne 1 ]; then
+        echo -e "Usage: ${FUNCNAME[0]} <EXTRACTED_SERVICES_DIRECTORY>"
         return 1
     fi
 
-    local EXTRACTED_FIRM_DIR="$1"
-    local WORK_DIR="$2"
-    local SERVICES_JAR="$EXTRACTED_FIRM_DIR/system/system/framework/services.jar"
-    local SMALI_DIR="$WORK_DIR/services_smali"
-    local APKTOOL_JAR="${QT_DIR}/bin/apktool/apktool.jar"
+    local SERVICES_DIR="$1"
 
-    if [ ! -f "$SERVICES_JAR" ]; then
-        echo "ERROR: services.jar not found at $SERVICES_JAR"
-        return 1
-    fi
+    echo -e "Patching services orientation."
 
-    echo "- Decompiling services.jar for orientation patches..."
-    rm -rf "$SMALI_DIR"
-    java -jar "$APKTOOL_JAR" d -f -r "$SERVICES_JAR" -o "$SMALI_DIR" || return 1
-
-    python3 - "$SMALI_DIR" <<'EOF'
+    python3 - "$SERVICES_DIR" <<'EOF'
 import glob, os, re, sys
 
-smali_dir = sys.argv[1]
+services_dir = sys.argv[1]
 
-# Patch 1: DisplayRotation.smali (mid-boot flip)
-dr_matches = glob.glob(os.path.join(smali_dir, "smali*", "com/android/server/wm/DisplayRotation.smali"))
-assert len(dr_matches) == 1, f"Expected 1 DisplayRotation.smali, found {dr_matches}"
-dr_path = dr_matches[0]
-with open(dr_path, "r", encoding="utf-8") as f:
+dr_matches = glob.glob(os.path.join(services_dir, "smali*", "com/android/server/wm/DisplayRotation.smali"))
+if len(dr_matches) != 1:
+    print(f"- DisplayRotation.smali not found/unique: {dr_matches}")
+    sys.exit(1)
+
+with open(dr_matches[0], "r", encoding="utf-8") as f:
     dr = f.read()
 
-cnt = dr.count("if-eqz v9, :cond_0")
-assert cnt == 1, f"Expected 1 'if-eqz v9, :cond_0' in DisplayRotation.smali, found {cnt}"
-dr = dr.replace("if-eqz v9, :cond_0", "goto :cond_0", 1)
-with open(dr_path, "w", encoding="utf-8") as f:
-    f.write(dr)
-print(f"Patched Patch 1 in {os.path.relpath(dr_path, smali_dir)}")
+if dr.count("if-eqz v9, :cond_0") == 1:
+    dr = dr.replace("if-eqz v9, :cond_0", "goto :cond_0", 1)
+    with open(dr_matches[0], "w", encoding="utf-8") as f:
+        f.write(dr)
+    print(f"- Patched: {os.path.relpath(dr_matches[0], services_dir)}")
+elif "goto :cond_0" in dr:
+    print("- DisplayRotation.smali: Already patched.")
+else:
+    print("- DisplayRotation.smali: Pattern not found.")
+    sys.exit(1)
 
-# Patch 2: PhoneWindowManagerExt$$ExternalSyntheticLambda*.smali (dexopt dialog)
 lam_candidates = glob.glob(
-    os.path.join(smali_dir, "smali*", "com/android/server/policy/PhoneWindowManagerExt$$ExternalSyntheticLambda*.smali")
+    os.path.join(services_dir, "smali*", "com/android/server/policy/PhoneWindowManagerExt$$ExternalSyntheticLambda*.smali")
 )
-pat2 = re.compile(
-    r"(:cond_2\s+)(iput v2, v11, Landroid/view/WindowManager\$LayoutParams;->screenOrientation:I)"
-)
+pat2 = re.compile(r"(:cond_2\s+)(iput v2, v11, Landroid/view/WindowManager\$LayoutParams;->screenOrientation:I)")
 patched2 = False
 for lp in lam_candidates:
     with open(lp, "r", encoding="utf-8") as f:
         txt = f.read()
     if pat2.search(txt):
-        txt_new, n = pat2.subn(r"\1const/4 v2, 0x1\n\n    \2", txt, count=1)
-        assert n == 1
+        txt_new, _ = pat2.subn(r"\1const/4 v2, 0x1\n\n    \2", txt, count=1)
         with open(lp, "w", encoding="utf-8") as f:
             f.write(txt_new)
-        print(f"Patched Patch 2 in {os.path.relpath(lp, smali_dir)}")
+        print(f"- Patched: {os.path.relpath(lp, services_dir)}")
         patched2 = True
         break
 
-assert patched2, "Patch 2 target (:cond_2 + screenOrientation) not found in PhoneWindowManagerExt lambdas"
+if not patched2:
+    print("- PhoneWindowManagerExt lambda: Pattern not found.")
+    sys.exit(1)
 EOF
-    if [ $? -ne 0 ]; then
-        echo "ERROR: services.jar smali patching failed."
-        rm -rf "$SMALI_DIR"
-        return 1
-    fi
-
-    echo "- Rebuilding services.jar..."
-    java -jar "$APKTOOL_JAR" b "$SMALI_DIR" -o "$WORK_DIR/services_patched.jar" || return 1
-    mv -f "$WORK_DIR/services_patched.jar" "$SERVICES_JAR" || return 1
-
-    # Remove stale pre-compiled oat/vdex for services.jar if present
-    rm -rf "$EXTRACTED_FIRM_DIR/system/system/framework/oat/arm64/services."*
-    rm -rf "$SMALI_DIR"
-    echo "- services.jar orientation patches applied."
 }
 
 
