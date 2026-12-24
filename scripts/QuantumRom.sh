@@ -1117,63 +1117,49 @@ PATCH_SSRM() {
 PATCH_SERVICES_ORIENTATION() {
     echo " "
 
-    if [ "$#" -eq 1 ]; then
-        local SERVICES_DIR="$1"
-    elif [ "$#" -eq 2 ]; then
-        local SERVICES_DIR="$2"
-    else
-        echo -e "Usage: ${FUNCNAME[0]} [EXTRACTED_FIRMWARE_DIRECTORY] <EXTRACTED_SERVICES_DIRECTORY>"
+    if [ "$#" -ne 1 ]; then
+        echo -e "Usage: ${FUNCNAME[0]} <EXTRACTED_SERVICES_DIRECTORY>"
         return 1
     fi
 
     local SERVICES_DIR="$1"
+    local DR_FILE LAM_FILE
 
     echo -e "Patching services orientation."
 
-    python3 - "$SERVICES_DIR" <<'EOF'
-import glob, os, re, sys
+    DR_FILE="$(find "$SERVICES_DIR" -path '*/com/android/server/wm/DisplayRotation.smali' 2>/dev/null | head -n 1)"
+    if [ -z "$DR_FILE" ] || [ ! -f "$DR_FILE" ]; then
+        echo "- DisplayRotation.smali not found in: $SERVICES_DIR"
+        return 1
+    fi
 
-services_dir = sys.argv[1]
+    echo "- Patching: $DR_FILE"
+    if [ "$(grep -c 'if-eqz v9, :cond_0' "$DR_FILE")" -eq 1 ]; then
+        sed -i 's/if-eqz v9, :cond_0/goto :cond_0/' "$DR_FILE"
+        echo "- DisplayRotation.smali patched."
+    elif grep -q 'goto :cond_0' "$DR_FILE"; then
+        echo "- DisplayRotation.smali already patched."
+    else
+        echo "- DisplayRotation.smali pattern not found."
+        return 1
+    fi
 
-dr_matches = glob.glob(os.path.join(services_dir, "smali*", "com/android/server/wm/DisplayRotation.smali"))
-if len(dr_matches) != 1:
-    print(f"- DisplayRotation.smali not found/unique: {dr_matches}")
-    sys.exit(1)
+    LAM_FILE="$(grep -rl 'Landroid/view/WindowManager\$LayoutParams;->screenOrientation:I' "$SERVICES_DIR"/smali*/com/android/server/policy/PhoneWindowManagerExt\$\$ExternalSyntheticLambda*.smali 2>/dev/null | head -n 1)"
+    if [ -z "$LAM_FILE" ] || [ ! -f "$LAM_FILE" ]; then
+        echo "- PhoneWindowManagerExt lambda smali not found in: $SERVICES_DIR"
+        return 1
+    fi
 
-with open(dr_matches[0], "r", encoding="utf-8") as f:
-    dr = f.read()
-
-if dr.count("if-eqz v9, :cond_0") == 1:
-    dr = dr.replace("if-eqz v9, :cond_0", "goto :cond_0", 1)
-    with open(dr_matches[0], "w", encoding="utf-8") as f:
-        f.write(dr)
-    print(f"- Patched: {os.path.relpath(dr_matches[0], services_dir)}")
-elif "goto :cond_0" in dr:
-    print("- DisplayRotation.smali: Already patched.")
-else:
-    print("- DisplayRotation.smali: Pattern not found.")
-    sys.exit(1)
-
-lam_candidates = glob.glob(
-    os.path.join(services_dir, "smali*", "com/android/server/policy/PhoneWindowManagerExt$$ExternalSyntheticLambda*.smali")
-)
-pat2 = re.compile(r"(:cond_2\s+)(iput v2, v11, Landroid/view/WindowManager\$LayoutParams;->screenOrientation:I)")
-patched2 = False
-for lp in lam_candidates:
-    with open(lp, "r", encoding="utf-8") as f:
-        txt = f.read()
-    if pat2.search(txt):
-        txt_new, _ = pat2.subn(r"\1const/4 v2, 0x1\n\n    \2", txt, count=1)
-        with open(lp, "w", encoding="utf-8") as f:
-            f.write(txt_new)
-        print(f"- Patched: {os.path.relpath(lp, services_dir)}")
-        patched2 = True
-        break
-
-if not patched2:
-    print("- PhoneWindowManagerExt lambda: Pattern not found.")
-    sys.exit(1)
-EOF
+    echo "- Patching: $LAM_FILE"
+    if grep -q 'const/4 v2, 0x1' "$LAM_FILE"; then
+        echo "- PhoneWindowManagerExt lambda already patched."
+    elif grep -q ':cond_2' "$LAM_FILE"; then
+        sed -i '/:cond_2/a\    const/4 v2, 0x1\n' "$LAM_FILE"
+        echo "- PhoneWindowManagerExt lambda patched."
+    else
+        echo "- :cond_2 not found in: $LAM_FILE"
+        return 1
+    fi
 }
 
 
