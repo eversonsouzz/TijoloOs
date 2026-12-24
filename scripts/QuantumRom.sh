@@ -1250,7 +1250,141 @@ PATCH_BT_LIB() {
         fi
 
         mv -f "$PATCHED_FILE" "$BT_LIB_FILE" || return 1
+    fi
 
+    # Patch get_local_ble_irk() -> persistent per-device IRK in /data/misc/bluedroid/.ble_irk
+    if command -v python3 >/dev/null 2>&1; then
+        if python3 - "$BT_LIB_FILE" <<'EOF'
+import struct, sys
+
+path = sys.argv[1]
+with open(path, "rb") as f:
+    d = bytearray(f.read())
+
+sig = bytes.fromhex("f30300aae123009140008052ffff00a9")
+pos = d.find(sig)
+if pos == -1:
+    print("BLE IRK: get_local_ble_irk pattern not found; skipped.")
+    sys.exit(1)
+
+bl_insn = struct.unpack_from("<I", d, pos + 16)[0]
+if (bl_insn & 0xFC000000) != 0x94000000:
+    print("BLE IRK: expected bl instruction; skipped.")
+    sys.exit(1)
+
+imm26 = bl_insn & 0x03FFFFFF
+if imm26 & 0x02000000:
+    imm26 -= 0x04000000
+fn_off = (pos + 16) + (imm26 << 2)
+
+if b"/data/misc/bluedroid/.ble_irk" in d[fn_off : fn_off + 0x200]:
+    print("BLE IRK: already patched.")
+    sys.exit(0)
+
+e_shoff = struct.unpack_from("<Q", d, 40)[0]
+e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", d, 58)
+
+def shdr(i):
+    return struct.unpack_from("<IIQQQQIIQQ", d, e_shoff + i * e_shentsize)
+
+shstr_off = shdr(e_shstrndx)[4]
+def sec_name(off):
+    end = d.index(b"\x00", shstr_off + off)
+    return d[shstr_off + off : end].decode("ascii", "replace")
+
+secs = {sec_name(shdr(i)[0]): shdr(i) for i in range(e_shnum)}
+dynsym_off = secs[".dynsym"][4]
+dynsym_entsz = secs[".dynsym"][9] or 24
+dynstr_off = secs[".dynstr"][4]
+
+got = {}
+rela_off, rela_sz, rela_entsz = secs[".rela.plt"][4], secs[".rela.plt"][5], secs[".rela.plt"][9] or 24
+for off in range(rela_off, rela_off + rela_sz, rela_entsz):
+    r_off, r_info, _ = struct.unpack_from("<QQq", d, off)
+    sym_idx = r_info >> 32
+    st_name = struct.unpack_from("<I", d, dynsym_off + sym_idx * dynsym_entsz)[0]
+    end = d.index(b"\x00", dynstr_off + st_name)
+    name = d[dynstr_off + st_name : end].decode("ascii", "replace").split("@")[0]
+    if name in ("fopen", "fread", "fwrite", "fclose"):
+        got[name] = r_off
+
+plt_addr, plt_off, plt_sz = secs[".plt"][3], secs[".plt"][4], secs[".plt"][5]
+plt = {}
+for i in range(0, plt_sz - 4, 4):
+    insn1, insn2 = struct.unpack_from("<II", d, plt_off + i)
+    if (insn1 & 0x9F00001F) == 0x90000010 and (insn2 & 0xFFC003FF) == 0xF9400211:
+        imm = (((insn1 >> 5) & 0x7FFFF) << 2) | ((insn1 >> 29) & 3)
+        if imm & 0x100000:
+            imm -= 0x200000
+        pc_adrp = plt_addr + i
+        target_got = (pc_adrp & ~0xFFF) + (imm << 12) + (((insn2 >> 10) & 0xFFF) << 3)
+        for sym, gaddr in got.items():
+            if target_got == gaddr:
+                plt[sym] = pc_adrp
+
+if len(plt) != 4:
+    print(f"BLE IRK: missing PLT entries {set(('fopen','fread','fwrite','fclose')) - set(plt)}")
+    sys.exit(1)
+
+code, labels, fixups = [], {}, []
+def emit(w): code.append(w)
+def label(name): labels[name] = len(code)
+def pc(): return fn_off + len(code) * 4
+def adr(rd, t): fixups.append(("adr", len(code), rd, t)); emit(0)
+def bl(addr): emit(0x94000000 | (((addr - pc()) >> 2) & 0x03FFFFFF))
+def b(t): fixups.append(("b", len(code), 0, t)); emit(0)
+def bcond(c, t): fixups.append(("bcond", len(code), c, t)); emit(0)
+def cbz(rt, t): fixups.append(("cbz", len(code), rt, t)); emit(0)
+
+emit(0xD503233F); emit(0xF800865E); emit(0xD100C3FF)
+emit(0xA9017BFD); emit(0xA90253F3); emit(0x910043FD)
+emit(0x7100081F); bcond(1, "fail"); emit(0xAA0103F3)
+
+adr(0, "s_path"); adr(1, "s_rb"); bl(plt["fopen"]); cbz(0, "gen_random")
+emit(0xAA0003F4); emit(0xAA1303E0); emit(0x52800021); emit(0x52800202); emit(0xAA1403E3)
+bl(plt["fread"]); emit(0xF90003E0); emit(0xAA1403E0); bl(plt["fclose"])
+emit(0xF94003E8); emit(0xF100411F); bcond(0, "ok")
+
+label("gen_random")
+adr(0, "s_urandom"); adr(1, "s_rb"); bl(plt["fopen"]); cbz(0, "fail")
+emit(0xAA0003F4); emit(0xAA1303E0); emit(0x52800021); emit(0x52800202); emit(0xAA1403E3)
+bl(plt["fread"]); emit(0xF90003E0); emit(0xAA1403E0); bl(plt["fclose"])
+emit(0xF94003E8); emit(0xF100411F); bcond(1, "fail")
+
+adr(0, "s_path"); adr(1, "s_wb"); bl(plt["fopen"]); cbz(0, "ok")
+emit(0xAA0003F4); emit(0xAA1303E0); emit(0x52800021); emit(0x52800202); emit(0xAA1403E3)
+bl(plt["fwrite"]); emit(0xAA1403E0); bl(plt["fclose"])
+
+label("ok"); emit(0x2A1F03E0); b("epilogue")
+label("fail"); emit(0x52800020)
+label("epilogue")
+emit(0xA94253F3); emit(0xA9417BFD); emit(0x9100C3FF)
+emit(0xF85F8E5E); emit(0xD50323BF); emit(0xD65F03C0)
+
+raw_strs, str_offs, base = bytearray(), {}, len(code) * 4
+for name, val in [("s_path", b"/data/misc/bluedroid/.ble_irk\x00"), ("s_rb", b"rb\x00"), ("s_wb", b"wb\x00"), ("s_urandom", b"/dev/urandom\x00")]:
+    str_offs[name] = base + len(raw_strs)
+    raw_strs.extend(val)
+
+for kind, idx, reg, t in fixups:
+    diff = ((fn_off + str_offs[t]) if t in str_offs else (fn_off + labels[t] * 4)) - (fn_off + idx * 4)
+    if kind == "adr": code[idx] = 0x10000000 | ((diff & 3) << 29) | (((diff >> 2) & 0x7FFFF) << 5) | reg
+    elif kind == "b": code[idx] = 0x14000000 | ((diff >> 2) & 0x03FFFFFF)
+    elif kind == "bcond": code[idx] = 0x54000000 | (((diff >> 2) & 0x7FFFF) << 5) | reg
+    elif kind == "cbz": code[idx] = 0xB4000000 | (((diff >> 2) & 0x7FFFF) << 5) | reg
+
+blob = b"".join(struct.pack("<I", w) for w in code) + raw_strs
+d[fn_off : fn_off + len(blob)] = blob
+with open(path, "wb") as f:
+    f.write(d)
+print(f"BLE IRK: patched 0x{fn_off:x} ({len(blob)} bytes)")
+EOF
+        then
+            patched=true
+        fi
+    fi
+
+    if [[ "$patched" == true ]]; then
         echo
         echo "SUCCESS: Patched library saved: $BT_LIB_FILE"
         mv -f "$BT_LIB_FILE" "${EXTRACTED_FIRM_DIR}/system/system/lib64/"
