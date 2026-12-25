@@ -74,7 +74,7 @@ on:
           - SM-S901E
           - SM-S911B
           - None
-        default: ""
+        default: "SM-A736B"
 
       USE_UI_8_TETHERING_APEX:
         description: "Set True if your kernel BPF version is 5.4 (lower than 5.10)."
@@ -179,6 +179,15 @@ on:
         options:
           - "True"
           - "False"
+        default: "False"
+
+      PATCH_SHARED_USER_ID:
+        description: "Bypass APK sharedUserId signature verification in services.jar (True/False)"
+        required: true
+        type: choice
+        options:
+          - "True"
+          - "False"
         default: "True"
 
       PATCH_SECURE_FOLDER:
@@ -213,6 +222,8 @@ jobs:
   build:
     name: ROManitatem aedifica
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository.
@@ -241,6 +252,7 @@ jobs:
           echo "ADD_CUSTOM_FEATURES=${{ inputs.ADD_CUSTOM_FEATURES }}" | tee -a "$GITHUB_ENV"
           echo "PATCH_FLAG_SECURE=${{ inputs.PATCH_FLAG_SECURE }}" | tee -a "$GITHUB_ENV"
           echo "PATCH_SERVICES_ORIENTATION=${{ inputs.PATCH_SERVICES_ORIENTATION }}" | tee -a "$GITHUB_ENV"
+          echo "PATCH_SHARED_USER_ID=${{ inputs.PATCH_SHARED_USER_ID }}" | tee -a "$GITHUB_ENV"
           echo "PATCH_SECURE_FOLDER=${{ inputs.PATCH_SECURE_FOLDER }}" | tee -a "$GITHUB_ENV"
           echo "PATCH_BLUETOOTH_LIBRARY=${{ inputs.PATCH_BLUETOOTH_LIBRARY }}" | tee -a "$GITHUB_ENV"
 
@@ -249,13 +261,14 @@ jobs:
 
       - name: Validate STOCK_DEVICE - ${{ inputs.STOCK_DEVICE }}
         run: |
-          REPO="AlfCraft07/culina"
+          REPO="${{ github.repository }}"
           BRANCH="Devices"
 
           source "$(pwd)/scripts/git_utils.sh"
 
           if [ "$STOCK_DEVICE" != "None" ]; then
               if ! curl -fsSL -H "Accept: application/vnd.github+json" \
+                  -H "Authorization: Bearer ${{ github.token }}" \
                   "https://api.github.com/repos/$REPO/contents/$STOCK_DEVICE?ref=$BRANCH" >/dev/null; then
 
                 echo "❌ Unsupported: Device '$STOCK_DEVICE' not found in $REPO/$BRANCH"
@@ -263,7 +276,7 @@ jobs:
               fi
 
               echo "✅ Device supported: $STOCK_DEVICE"
-              GIT_SPARSE_DOWNLOAD "AlfCraft07/culina" "Devices" "$STOCK_DEVICE" \
+              GIT_SPARSE_DOWNLOAD "$REPO" "$BRANCH" "$STOCK_DEVICE" \
                   "$(pwd)/QuantumROM/Devices/$STOCK_DEVICE"
           else
               echo "ℹ️ STOCK_DEVICE is set to None."
@@ -289,7 +302,7 @@ jobs:
         run: |
           sudo apt update
           sudo apt install -y p7zip-full lz4 liblz4-1 liblz4-dev libzstd1 libzstd-dev build-essential android-sdk-libsparse-utils linux-modules-extra-$(uname -r) \
-              f2fs-tools fuse2fs fuse e2fsprogs python3 python3-pip zipalign unzip openjdk-21-jdk jq perl xxd kmod erofs-utils curl wget curl wget brotli pv
+              f2fs-tools fuse2fs fuse e2fsprogs python3 python3-pip zipalign unzip openjdk-21-jdk jq perl xxd kmod erofs-utils curl wget brotli pv
           sudo modprobe f2fs || true
           git clone https://github.com/SN-Abdullah-Al-Noman/GoFileDownloader.git
           cd GoFileDownloader
@@ -385,7 +398,7 @@ jobs:
         run: |
           source "$(pwd)/scripts/QuantumRom.sh"
 
-          if [ "$PATCH_FLAG_SECURE" = "True" ] || [ "$PATCH_SECURE_FOLDER" = "True" ] || [ "$PATCH_SERVICES_ORIENTATION" = "True" ] || [ "$ADD_CHINA_SMART_MANAGER" = "True" ] || [ "$ADD_SAMSUNG_FLAGSHIP_APPS" = "True" ]; then
+          if [ "$PATCH_FLAG_SECURE" = "True" ] || [ "$PATCH_SECURE_FOLDER" = "True" ] || [ "$PATCH_SERVICES_ORIENTATION" = "True" ] || [ "$PATCH_SHARED_USER_ID" = "True" ] || [ "$ADD_CHINA_SMART_MANAGER" = "True" ] || [ "$ADD_SAMSUNG_FLAGSHIP_APPS" = "True" ]; then
               INSTALL_FRAMEWORK "$APKTOOL" "$FIRM_DIR/system/system/framework/framework-res.apk"
               DECOMPILE "$APKTOOL" "$FIRM_DIR/system/system/framework" "$FIRM_DIR/system/system/framework/services.jar" "$WORK_DIR"
           fi
@@ -400,6 +413,9 @@ jobs:
           
           if [ "$PATCH_SERVICES_ORIENTATION" = "True" ]; then
               PATCH_SERVICES_ORIENTATION "$FIRM_DIR" "$WORK_DIR/services"
+          fi
+
+          if [ "$PATCH_SHARED_USER_ID" = "True" ]; then
               PATCH_APK_SHARED_USER_ID_VERIFICATION "$FIRM_DIR" "$WORK_DIR/services"
           fi
 
@@ -469,7 +485,7 @@ jobs:
 
       - name: Upload file in GoFile & Create Release.
         env:
-          GIT_TOKEN: ${{ secrets.GIT_TOKEN }}
+          GIT_TOKEN: ${{ secrets.GIT_TOKEN || github.token }}
         run: |
           source "$(pwd)/scripts/QuantumRom.sh"
           export ANDROID_VERSION=$(GET_PROP "$FIRM_DIR" "system" "ro.system.build.version.release")

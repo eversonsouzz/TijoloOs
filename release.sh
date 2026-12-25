@@ -42,7 +42,7 @@ ${ZIP_FILE_LIST}
 
 #### ⚙️ Build Options:
 • Filesystem: $OUTPUT_FILESYSTEM
-• Compressed IMG: $COMPRESS_IMG_TO_XZ
+• Compressed IMG: $COMPRESS_IMG
 • Used OneUI 8 Tethering APEX: $USE_UI_8_TETHERING_APEX
 "
 
