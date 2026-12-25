@@ -1477,13 +1477,14 @@ FIX_VNDK() {
         rm -rf "${TARGET_ROM_SYSTEM_EXT_DIR}/apex/"com.android.vndk.v*.apex
 
         local VNDK_ZIP="Android-${ANDROID_VERSION}_SDK-${SDK}.zip"
-        local VNDK_URL="https://github.com/SN-Abdullah-Al-Noman/QuantumROM/releases/download/VNDKS/${VNDK_ZIP}"
+        local VNDK_REPO="${GITHUB_REPOSITORY:-eversonsouzz/TijoloOs}"
+        local VNDK_URL="https://github.com/${VNDK_REPO}/releases/download/VNDKS/${VNDK_ZIP}"
         local VNDK_EXTRACT_DIR="${QT_DIR}/QuantumROM/vndks/Android-${ANDROID_VERSION}_SDK-${SDK}"
 
         mkdir -p "${QT_DIR}/QuantumROM/vndks"
 
         if curl -fsSL \
-            "https://api.github.com/repos/SN-Abdullah-Al-Noman/QuantumROM/releases/tags/VNDKS" |
+            "https://api.github.com/repos/${VNDK_REPO}/releases/tags/VNDKS" |
             jq -e --arg dev "$VNDK_ZIP" '.assets[].name == $dev' |
             grep -q true; then
             echo "- $VNDK_ZIP found"
@@ -3065,16 +3066,17 @@ GEN_FILE_CONTEXTS() {
         [[ -n "${EXISTING[$ESCAPED_PATH]-}" ]] && continue
 
         local BASENAME=$(basename "$item")
+        local ITEM_CONTEXT="$CONTEXT"
 
         if [[ "$BASENAME" == "linker" || "$BASENAME" == "linker64" ]]; then
-            CONTEXT="u:object_r:system_linker_exec:s0"
+            ITEM_CONTEXT="u:object_r:system_linker_exec:s0"
+        elif [[ "$BASENAME" == "[" ]]; then
+            ITEM_CONTEXT="u:object_r:system_file:s0"
+        elif [[ "$PARTITION" == "system" && ( "$REL_PATH" == */lib/*.so || "$REL_PATH" == */lib64/*.so ) ]]; then
+            ITEM_CONTEXT="u:object_r:system_lib_file:s0"
         fi
 
-        if [[ "$BASENAME" == "[" ]]; then
-            CONTEXT="u:object_r:system_file:s0"
-        fi
-
-        printf "%s %s\n" "$ESCAPED_PATH" "$CONTEXT" >> "$FILE_CONTEXTS"
+        printf "%s %s\n" "$ESCAPED_PATH" "$ITEM_CONTEXT" >> "$FILE_CONTEXTS"
 
         echo -e "- Added: $ESCAPED_PATH"
 
